@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fa">
+<head>
+  <meta charset="utf-8" />
+  <title>نمونه نقشه مسیریابی (Leaflet + OpenRouteService)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    html,body,#map { height: 100%; margin: 0; padding: 0; direction: rtl; }
+    #controls { position: absolute; top: 12px; left: 12px; z-index: 1000;
+                background:white;padding:8px;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,0.2); width:300px;}
+    #steps { max-height:220px; overflow:auto; margin-top:8px; font-size:14px; }
+    button { width:100%; padding:8px; margin-top:6px; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="controls">
+    <div>روش تست: روی نقشه کلیک کن برای تعیین <b>مبدا</b> و سپس کلیک دوباره برای تعیین <b>مقصد</b>.</div>
+    <button id="clear">پاک کردن مسیر</button>
+    <div id="steps"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const API_KEY = 'eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6IjBkZTY0NmQ4OWY3MjRmOTVhMmNiNjlkODAzMmQ3MzZhIiwiaCI6Im11cm11cjY0In0='; // ← اینجا عوض کن
+
+    const map = L.map('map').setView([35.70, 51.41], 13); // مرکز پیش‌فرض (ایران) — دلخواه تغییر بدی
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    let startMarker = null, endMarker = null, routeLayer = null;
+    let startCoord = null, endCoord = null;
+
+    document.getElementById('clear').onclick = () => {
+      if (startMarker) map.removeLayer(startMarker);
+      if (endMarker) map.removeLayer(endMarker);
+      if (routeLayer) map.removeLayer(routeLayer);
+      startMarker = endMarker = routeLayer = null;
+      startCoord = endCoord = null;
+      document.getElementById('steps').innerHTML = '';
+    };
+
+    map.on('click', (e) => {
+      if (!startMarker) {
+        startMarker = L.marker(e.latlng, {title:'مبدا'}).addTo(map).bindPopup('مبدا').openPopup();
+        startCoord = [e.latlng.lng, e.latlng.lat]; // ORS expects [lng, lat]
+      } else if (!endMarker) {
+        endMarker = L.marker(e.latlng, {title:'مقصد'}).addTo(map).bindPopup('مقصد').openPopup();
+        endCoord = [e.latlng.lng, e.latlng.lat];
+        getRoute();
+      } else {
+        // اگر هر دو وجود داشت، کلیک جدید را مبدأ در نظر بگیر (رفتار ساده)
+        map.removeLayer(startMarker);
+        map.removeLayer(endMarker);
+        if (routeLayer) map.removeLayer(routeLayer);
+        startMarker = L.marker(e.latlng, {title:'مبدا'}).addTo(map).bindPopup('مبدا').openPopup();
+        startCoord = [e.latlng.lng, e.latlng.lat];
+        endMarker = null;
+        endCoord = null;
+        document.getElementById('steps').innerHTML = '';
+      }
+    });
+
+    async function getRoute() {
+      if (!API_KEY || API_KEY === 'YOUR_OPENROUTESERVICE_API_KEY_HERE') {
+        alert('لطفاً API key را در متغیر API_KEY قرار بده.');
+        return;
+      }
+      if (!startCoord || !endCoord) return;
+
+      const url = 'https://api.openrouteservice.org/v2/directions/driving-car/geojson';
+      const body = { coordinates: [startCoord, endCoord] };
+
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Authorization': API_KEY,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+          const txt = await res.text();
+          throw new Error('ORS error: ' + res.status + ' ' + txt);
+        }
+        const data = await res.json();
+
+        // پاک کردن لایه قبلی
+        if (routeLayer) map.removeLayer(routeLayer);
+        routeLayer = L.geoJSON(data, {
+          style: { weight: 6, opacity: 0.7 }
+        }).addTo(map);
+
+        // زوم کردن به محدوده مسیر
+        const coordsLatLng = data.features[0].geometry.coordinates.map(c => [c[1], c[0]]);
+        map.fitBounds(L.polyline(coordsLatLng).getBounds(), {padding:[40,40]});
+
+        // نمایش گام‌ها (instructions) اگر موجود باشد
+        const stepsDiv = document.getElementById('steps');
+        stepsDiv.innerHTML = '';
+        const segments = data.features[0].properties.segments;
+        if (segments && segments.length) {
+          const steps = segments[0].steps;
+          const list = document.createElement('ol');
+          for (const s of steps) {
+            const li = document.createElement('li');
+            li.innerHTML = `${s.instruction} — ${ (s.distance/1000).toFixed(2) } km, ${ Math.round(s.duration) } s`;
+            list.appendChild(li);
+          }
+          stepsDiv.appendChild(list);
+        } else {
+          stepsDiv.innerHTML = '<em>هیچ دستورالعملی یافت نشد.</em>';
+        }
+      } catch (err) {
+        console.error(err);
+        alert('خطا در گرفتن مسیر: ' + err.message);
+      }
+    }
+  </script>
+</body>
+</html>
